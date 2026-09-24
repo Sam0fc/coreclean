@@ -1,184 +1,126 @@
-"""The coreclean.py module uses deep learning based methods for segmentation of core images.
+"""The coreclean package uses deep learning based methods for segmentation of core images.
 
-Uses the openCV module for most of the image manipulation. numpy is used for matrix operations and 
+Uses the openCV module for most of the image manipulation. numpy is used for matrix operations and
 matplotlib for visualisations.
 
 Todo:
-    arbritrary classes in background_removal
+    arbitrary classes in background_removal
     strange patch sizes in patching
 """
+import os
+
+import cv2
+import torch
+
 from . import background_removal
-from . import threshold
+from . import chronology
+from . import file_utils
+from . import orientation
 from . import patching
+from . import pipeline
 from . import seg_utils
 from . import segmentation
+from . import threshold
 from . import training
-# import statistical_analysis
-from . import chronology
 from . import visualisation
-from . import file_utils
-from . import pipeline
 
-import torch
-import cv2
-import matplotlib.pyplot as plt
-import numpy as np
+__all__ = [
+    "background_removal",
+    "chronology",
+    "file_utils",
+    "orientation",
+    "patching",
+    "pipeline",
+    "seg_utils",
+    "segmentation",
+    "threshold",
+    "training",
+    "visualisation",
+    "MODEL_PATH",
+    "setup_directories",
+    "remove_background",
+    "make_patches",
+    "process_patches",
+    "stitch_patches",
+]
 
 MODEL_PATH = "model.pth"
 
 
-import os
-def setup_directories():
-    directories = [
-        "./TO_PROCESS",
-        './NO_BG',
-        "./PATCHES",
-        "./PATCHRESULT",
-        "./STITCHED",
-    ]
-    for directory in directories:
-        if not os.path.exists(directory):
-            os.makedirs(directory)
+#: the working directories of the pipeline, in the order the stages use them
+STAGE_DIRECTORIES = ("TO_PROCESS", "NO_BG", "PATCHES", "PATCHRESULT", "STITCHED")
 
-def remove_background():
+#: default length of the square patches fed to the model
+PATCH_SIZE = 256
+
+
+def stage_dir(name: str, base: str = ".") -> str:
+    """the path of one pipeline directory beneath base
+    Params:
+        name (str) : one of STAGE_DIRECTORIES
+        base (str) : directory holding this run's working directories
+    """
+    return os.path.join(base, name)
+
+
+def setup_directories(base: str = "."):
+    """create the pipeline's working directories beneath base
+    Params:
+        base (str) : directory to create them in; the current directory by default, or a
+            per-run directory when several cores are processed independently
+    """
+    for directory in STAGE_DIRECTORIES:
+        os.makedirs(stage_dir(directory, base), exist_ok=True)
+
+def remove_background(base: str = ".", edge_pixels: int = 200, core_end_pixels: int = 0):
     """
     Remove the background from images in the TO_PROCESS directory and save them to the NO_BG directory.
-    """
-    image_files = os.listdir("./TO_PROCESS")
-    for image_file in image_files:
-        image_path = os.path.join("./TO_PROCESS", image_file)
-        image = cv2.imread(image_path, cv2.IMREAD_UNCHANGED)
-        no_background = background_removal.auto_crop(image)
-        file_utils.save_image(no_background, path=os.path.join("./NO_BG", image_file))
 
-def make_patches():
+    edge_pixels and core_end_pixels are exposed because trimming more than the core measures
+    raises; a small or already-cropped core wants a smaller trim than the 200 px default.
+    """
+    source = stage_dir("TO_PROCESS", base)
+    for image_file in os.listdir(source):
+        image = cv2.imread(os.path.join(source, image_file), cv2.IMREAD_UNCHANGED)
+        no_background = background_removal.auto_crop(image, edge_pixels=edge_pixels,
+                                                    core_end_pixels=core_end_pixels)
+        file_utils.save_image(no_background, os.path.join(stage_dir("NO_BG", base), image_file))
+
+def make_patches(base: str = ".", patch_size: int = PATCH_SIZE):
     """
     Create patches from images in the NO_BG directory and save them to the PATCHES directory.
     """
-    image_files = os.listdir("./NO_BG")
-    for image_file in image_files:
-        image_path = os.path.join("./NO_BG", image_file)
-        image = cv2.imread(image_path, cv2.IMREAD_UNCHANGED)
-        patches = patching.patch_image(image, patch_size=256)
-        file_utils.save_image(*patches, path=os.path.join("./PATCHES", image_file) + '-')
+    source = stage_dir("NO_BG", base)
+    for image_file in os.listdir(source):
+        image = cv2.imread(os.path.join(source, image_file), cv2.IMREAD_UNCHANGED)
+        patches = patching.patch_image(image, patch_size=patch_size)
+        file_utils.save_images(patches, os.path.join(stage_dir("PATCHES", base), image_file) + "-")
 
-def process_patches():
-    pipeline.run_model(patches_path="./PATCHES",save_path = './PATCHRESULT', model_path=MODEL_PATH, patch_size=256, kernel_size=5, batch_size=100, output_greyscale=False)
+def process_patches(base: str = ".", model_path: str = MODEL_PATH, kernel_size: int = 5,
+                    patch_size: int = PATCH_SIZE, batch_size: int = 100, output_greyscale: bool = False):
+    """
+    Run the model over the patches in PATCHES and write the results to PATCHRESULT.
 
-def stitch_patches():
-    patching.restitch_images(originals_path="./NO_BG", patches_path="./PATCHRESULT", out_path='./STITCHED', patch_size=256)
+    kernel_size has to match the checkpoint being loaded, so it is a parameter rather than fixed.
+    """
+    pipeline.run_model(patches_path=stage_dir("PATCHES", base), save_path=stage_dir("PATCHRESULT", base),
+                       model_path=model_path, patch_size=patch_size, kernel_size=kernel_size,
+                       batch_size=batch_size, output_greyscale=output_greyscale)
+
+def stitch_patches(base: str = ".", patch_size: int = PATCH_SIZE):
+    """
+    Reassemble the patches in PATCHRESULT into whole cores in STITCHED.
+    """
+    patching.restitch_images(originals_path=stage_dir("NO_BG", base), patches_path=stage_dir("PATCHRESULT", base),
+                             out_path=stage_dir("STITCHED", base), patch_size=patch_size)
 
 
 if __name__ == "__main__":
-    # path = "./test_images/section.bmp"
-
-    #print("coreclean")
-    #full_dataset = seg_utils.CustomImageDataset(
-    #    image_dir="./test_images",
-    #    transform=None,
-    #    color_transform=None
-    #)
-
-    #patching.restitch_images(originals_path="./Dataset/339_Ship_Labelled/", patches_path="./solved_patches", patch_size=128)
-    #pipeline.run_model(patches_path="./Dataset/labelled_patches", model_path='segmentation_model.pth', patch_size=128, kernel_size=3)
-    
-    #lets test the iou
-    # Example usage of IoUmetric with dummy predictions and targets
+    # smoke test of the IoU metric with dummy data
     batch_size = 32
     for i in range(10):
-        dummy_predictions = torch.ones((batch_size, 2, 128,128)) # Random predictions with values between 0 and 1
-        dummy_targets = torch.randint(0, 2, (batch_size, 128, 128))  # Random binary ground truth masks
-        
+        dummy_predictions = torch.ones((batch_size, 2, 128, 128))
+        dummy_targets = torch.randint(0, 2, (batch_size, 128, 128))  # random binary ground truth masks
+
         iou_score = seg_utils.IoUmetric(dummy_predictions, dummy_targets)
         print(f"IoU Score: {iou_score}")
-
-    #fixed_random = torch.Generator().manual_seed(0)
-    #train_data, test_data = torch.utils.data.random_split(full_dataset, [int(len(full_dataset)*0.9), int(len(full_dataset)*0.1)], generator=fixed_random)
-    #train_loader = torch.utils.data.DataLoader(train_data, batch_size=16, shuffle=True)
-    #test_loader = torch.utils.data.DataLoader(test_data, batch_size=16, shuffle=True)
-    #test_batch, test_targets = next(iter(test_loader))
-
-#    segmentation_model = segmentation.SegNet(kernel_size=3)
-    #segmentation_model.load_state_dict(torch.load('segmentation_model.pth'))
-    
-    #in_order = torch.utils.data.DataLoader(full_dataset, batch_size=100, shuffle=False)
-    #for index,i in enumerate(iter(in_order)):
-        #batch = i[0]
-        #predictions = segmentation_model(i[0])  # Get the predictions from the model
-        #predictions = torch.argmax(predictions, dim=1)  # Get the predicted class labels
-        #for ind, (j, k) in enumerate(zip(batch, predictions)):
-            #cut_out = seg_utils.replace_alpha_channel(j, k).permute(1, 2, 0).cpu().detach().numpy()
-            #cut_out = cut_out * 255  # Scale the pixel values to [0, 255]
-            #cut_out = cut_out.astype(np.uint8)  # Convert to uint8 for visualization
-            #cut_out = cv2.cvtColor(cut_out, cv2.COLOR_BGRA2RGBA) 
-            #file_utils.save_image(cut_out, path=f"./solved_patches/solved_patch{index * 100 + ind}.png")  # Save the patched result
-
- 
-
-
-    #og = file_utils.read_image("./Dataset/339_Ship_Labelled/339_U1385A_01H_1.png")[0]
-    #plt.imshow(og)
-    #plt.show()
-    #print(og.shape)
-    #images = file_utils.read_image("./solved_patches/")
-    #restitched = patching.restitch_image(og, images, patch_size=128)
-    #plt.imshow(restitched)
-    #plt.show()
-    #file_utils.save_image(restitched, path="./stitches/restitched.png")
-    
-    
-    #segmentation_model = segmentation.SegNet(kernel_size=3)
-    #fixed_random = torch.Generator().manual_seed(0)
-    #train_data, test_data = torch.utils.data.random_split(full_dataset, [int(len(full_dataset)*0.9), int(len(full_dataset)*0.1)], generator=fixed_random)
-    #train_loader = torch.utils.data.DataLoader(train_data, batch_size=16, shuffle=True)
-    #test_loader = torch.utils.data.DataLoader(test_data, batch_size=16, shuffle=True)
-    #optimiser = torch.optim.Adam(segmentation_model.parameters(), lr=0.001)
-    #training.train_model(segmentation_model, train_loader, optimiser)
-
-    #test_batch, test_targets = next(iter(test_loader))
-    #predictions = segmentation_model(test_batch)
-    #print(seg_utils.IoUmetric(predictions, test_targets))
-    #torch.save(segmentation_model.state_dict(), 'segmentation_model.pth')
-
-    
-    
-
-    #for i in range(len(patched)):
-    #    patched[i] = segmentation_model(patched[i])
-    # restitched = patching.restitch_image(images[0], patched, patch_size=128)
-    # file_utils.save_image(restitched, path="./test_images/restitched.png")
-    # visualisation.show_image(restitched)
-
-    
-
-    #background_images = file_utils.read_image("./Exp_339/")
-
-    # visualisation.show_image(*background_images)
-    # no_backgrounds = list()
-    # for i in background_images:
-        # visualisation.show_image(i)
-        # no_background = background_removal.auto_crop(i, edge_pixels=0)
-        # no_backgrounds.append(no_background)
-
-    # file_utils.save_image(*no_backgrounds, path="./Exp_339/nobg/")
-
-   # patches = file_utils.read_image("./patchresult")
-   # original = file_utils.read_image("./og.bmp")[0]
-   # restitched = patching.restitch_image(original,patches, patch_size=128)
-   # file_utils.save_image(restitched, path="./test_images/restitched.png")
-   # visualisation.show_image(original, restitched)
-
-#   original = file_utils.read_image("og.bmp")[0]
-#   make_patches = patching.patch_image(original, patch_size=128)
-#   file_utils.save_image(*make_patches, path="./test_images/newpatch/patch")
-    #no_background = background_removal.auto_crop(image)
-
-    #patches = patching.patch_image(no_background)
-    #file_utils.save_image(*patches, path="./test_images/patches/patch")
-    #restitched = patching.restitch_image(no_background,patches)
-    #visualisation.show_image(image, no_background, restitched)
-
-    #image = file_utils.read_image("./uchannel.png")[0]
-    #no_background = background_removal.auto_crop(image,edge_pixels=0)
-    #visualisation.show_image(image, no_background)
-    #file_utils.save_image(no_background, path="./test_images/section.bmp")

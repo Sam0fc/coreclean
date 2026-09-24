@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CoreClean</title>
+</head>
+<body>
+
+<h1>CoreClean</h1>
+
+<div id="modelNote"></div>
+
+<form id="form">
+  <fieldset>
+    <legend>Core image</legend>
+    <input type="file" id="file" accept="image/*,.tif,.tiff,.bmp" required>
+  </fieldset>
+
+  <fieldset>
+    <legend>Steps to run</legend>
+    <ul id="stages"></ul>
+  </fieldset>
+
+  <fieldset>
+    <legend>Parameters</legend>
+    <div id="params"></div>
+  </fieldset>
+
+  <p>
+    <button type="submit" id="go">Process core</button>
+    <span id="formMsg"></span>
+  </p>
+</form>
+
+<h2>Runs</h2>
+<div id="jobs"><p>Nothing submitted yet.</p></div>
+
+<script>
+const PARAMS = [
+  ["patch_size", "Patch size", 1],
+  ["kernel_size", "Kernel size", 1],
+  ["batch_size", "Batch size", 1],
+  ["edge_pixels", "Edge trim (px)", 1],
+  ["core_end_pixels", "End trim (px)", 1],
+  ["threshold_sd", "Threshold SD", 0.1],
+];
+let caps = null;
+
+async function boot() {
+  caps = await (await fetch("/api/capabilities")).json();
+
+  if (!caps.model.available) {
+    document.getElementById("modelNote").innerHTML =
+      `<p><strong>No usable model.</strong> ${escapeHtml(caps.model.detail)}.
+       Steps needing the CNN are disabled; the others still run.</p><hr>`;
+  }
+
+  document.getElementById("stages").innerHTML = caps.stages.map(s => `
+    <li>
+      <label>
+        <input type="checkbox" value="${s.id}" ${s.available ? "" : "disabled"}
+               ${s.available && s.id !== "confidence" ? "checked" : ""}>
+        ${escapeHtml(s.label)}
+      </label>
+    </li>`).join("");
+
+  document.getElementById("params").innerHTML = PARAMS.map(([key, label, step]) => `
+    <p><label>${label}
+      <input type="number" name="${key}" step="${step}" value="${caps.defaults[key]}"></label></p>`).join("");
+
+  refresh();
+  setInterval(refresh, 1500);
+}
+
+document.getElementById("form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const button = document.getElementById("go");
+  const message = document.getElementById("formMsg");
+  const file = document.getElementById("file").files[0];
+  const chosen = [...document.querySelectorAll("#stages input:checked")].map(i => i.value);
+
+  if (!file) { message.textContent = "Choose a core image first."; return; }
+  if (!chosen.length) { message.textContent = "Choose at least one step."; return; }
+
+  const body = new FormData();
+  body.append("file", file);
+  body.append("stages", chosen.join(","));
+  for (const [key] of PARAMS) body.append(key, document.querySelector(`[name=${key}]`).value);
+
+  button.disabled = true;
+  message.textContent = "Uploading…";
+  try {
+    const response = await fetch("/api/jobs", { method: "POST", body });
+    const data = await response.json();
+    message.textContent = response.ok ? "" : (data.detail || "Submission failed.");
+    if (response.ok) refresh();
+  } catch (error) {
+    message.textContent = "Could not reach the server.";
+  } finally {
+    button.disabled = false;
+  }
+});
+
+async function refresh() {
+  let data;
+  try { data = await (await fetch("/api/jobs")).json(); } catch { return; }
+  const box = document.getElementById("jobs");
+  if (!data.jobs.length) { box.innerHTML = "<p>Nothing submitted yet.</p>"; return; }
+
+  box.innerHTML = data.jobs.map(job => `
+    <article>
+      <h3>${escapeHtml(job.filename)}</h3>
+      <p>
+        ${escapeHtml(job.status)} &middot; ${job.elapsed}s<br>
+        <progress value="${job.fraction || 0}" max="1"></progress>
+        ${Math.round((job.fraction || 0) * 100)}%
+      </p>
+      <p>${escapeHtml([job.stage, job.message].filter(Boolean).join(" — ")) || "&nbsp;"}</p>
+      ${job.artifacts.length ? "<ul>" + job.artifacts.map(a =>
+        `<li><a href="/api/jobs/${job.id}/files/${encodeURIComponent(a.name)}" download>${escapeHtml(a.label)}</a></li>`
+      ).join("") + "</ul>" : ""}
+      <hr>
+    </article>`).join("");
+}
+
+function escapeHtml(text) {
+  return String(text ?? "").replace(/[&<>"']/g, c =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+boot();
+</script>
+</body>
+</html>

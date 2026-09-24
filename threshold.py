@@ -1,59 +1,61 @@
-"""thresold module does thresholding operations on images for testing pre-processing.
-
+"""threshold module does thresholding operations on images for testing pre-processing.
 """
 
 import cv2
-import numpy as np
 import matplotlib.pyplot as plt
-from . import background_removal
+import numpy as np
 from matplotlib.colors import to_rgba
 
-def remove_low_intensity_pixels(image, threshold_sd=1.5, otsu=False):
+def remove_low_intensity_pixels(image, threshold_sd=1.5, otsu=False, plot=True):
     """
-    Remove low intensity pixels from an image based on a threshold calculated using the mean and standard deviation of the pixel intensities.
+    Keep the pixels whose lightness is at or above a threshold, rejecting the dark pixels that
+    mark voids and cracks. The threshold is either a fixed number of standard deviations below
+    the image mean, or Otsu's cut point.
 
     Args:
         image (numpy.ndarray): Input image in BGR format.
-        threshold_sd (float): Standard deviation multiplier for threshold calculation.
+        threshold_sd (float): How many standard deviations below the mean to put the threshold.
+        otsu (bool): Use Otsu's method for the threshold instead of the mean/sd rule.
+        plot (bool): Show a histogram of the lightness with the threshold drawn on.
 
     Returns:
-        numpy.ndarray: Image with low intensity pixels removed.
+        numpy.ndarray: Boolean mask that is True for the retained pixels.
     """
     # Convert image to grayscale
     gray_image = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)[...,0]
-    
+
     # Calculate mean and standard deviation
     mean = np.mean(gray_image)
     std_dev = np.std(gray_image)
-    
+
     # Calculate threshold
     if otsu:
-        _, threshold = cv2.threshold(gray_image, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        threshold, _ = cv2.threshold(gray_image, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     else:
         threshold = mean - threshold_sd * std_dev
-    
+
     # Create a mask for pixels above the threshold
-    mask = np.abs(gray_image - mean) <= mean - threshold
-    
-    # Plot histogram of gray image intensity
-    print(threshold)
-    plt.figure()
-    plt.hist(gray_image.ravel(), bins=256, range=[0, 256], color='black', alpha=0.75)
-    plt.axvline(x=threshold, color='red', linestyle='dashed', linewidth=2, label=f'Threshold: {threshold:.2f}')
-    plt.legend()
-    plt.title('Histogram of Gray Image Intensity')
-    plt.xlabel('Intensity Value')
-    plt.ylabel('Pixel Count')
-    plt.show()
+    mask = gray_image >= threshold
+
+    if plot:
+        print(f"keeping lightness at or above {threshold:.2f}")
+        plt.figure()
+        plt.hist(gray_image.ravel(), bins=256, range=[0, 256], color='black', alpha=0.75)
+        plt.axvline(x=threshold, color='red', linestyle='dashed', linewidth=2, label=f'Threshold: {threshold:.2f}')
+        plt.legend()
+        plt.title('Histogram of Gray Image Intensity')
+        plt.xlabel('Intensity Value')
+        plt.ylabel('Pixel Count')
+        plt.show()
     return mask
 
 
 def main():
     # Load the image
     image = cv2.imread('./coreclean/Dataset/crop_label/339_U1385A_13H_4.png', cv2.IMREAD_UNCHANGED)
-    
+
     # Remove low intensity pixels
-    mask = remove_low_intensity_pixels(image) 
+    mask = remove_low_intensity_pixels(image)
 
     # Extract ground truth mask from alpha channel (assuming alpha channel is the 4th channel)
     if image.shape[2] == 4:
@@ -63,7 +65,7 @@ def main():
         raise ValueError("Image does not have an alpha channel for ground truth.")
 
     # Calculate Intersection over Union (IoU)
-    dist_mask = 1-mask.astype(np.uint8)
+    dist_mask = 1 - mask.astype(np.uint8)
     intersection = np.logical_and(dist_mask, gt_mask).sum()
     union = np.logical_or(dist_mask, gt_mask).sum()
     iou = intersection / union if union != 0 else 0
@@ -73,13 +75,13 @@ def main():
 
     print(f"Intersection over Union (IoU): {iou:.4f}")
     print(f"Accuracy: {accuracy:.4f}")
-    
+
     # Apply the mask to the original image
-    bright_color = [0,0,0,0]
+    bright_color = [0, 0, 0, 0]
     result_image = np.zeros_like(image)
     result_image[mask] = image[mask]
     result_image[~mask] = bright_color
-    
+
     # Display the result image with transparency and custom background
     # Create a background color using Purples colormap
     bg_color = to_rgba(plt.cm.Purples(0.8))
@@ -104,9 +106,9 @@ def main():
 
     # Alpha blend result_rgba_rgb over bg
     alpha = result_rgba_rgb[..., 3:4] / 255.0
-    blended = (result_rgba_rgb[..., :3] * alpha + bg[..., :3] * (1 - alpha)).astype(np.uint8) 
+    blended = (result_rgba_rgb[..., :3] * alpha + bg[..., :3] * (1 - alpha)).astype(np.uint8)
 
-    blended = cv2.cvtColor(blended, cv2.COLOR_RGBA2BGR)
+    blended = cv2.cvtColor(blended, cv2.COLOR_RGB2BGR)
 
     cv2.imwrite('og.png', image)
     cv2.imwrite('th.png', blended)
@@ -117,13 +119,13 @@ def main():
     plt.imshow(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
     plt.title('Original Image')
     plt.axis('off')
-    
+
     # Display the result image
     plt.subplot(2, 1, 2)
     plt.imshow(blended)
     plt.title('Result Image')
     plt.axis('off')
-    
+
     plt.show()
 
 

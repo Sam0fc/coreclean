@@ -1,57 +1,58 @@
 """ visualisation module provides tools to display core sections, as well as their colour records.
 """
+import os
+
+import cv2
 import matplotlib.pyplot as plt
 import numpy as np
-import cv2
-from . import file_utils
-import os
 import pandas as pd
-import tqdm
-from . import segmentation
 import torch
-from . import seg_utils
+import tqdm
 
-def show_image(*imgs: list[cv2.typing.MatLike],head:int =-1, alpha=True) -> None:
+from . import file_utils
+from . import orientation
+from . import seg_utils
+from . import segmentation
+
+def show_image(*imgs: cv2.typing.MatLike, head: int = -1, alpha=True) -> None:
     """ displays one or more images using matplotlib.
     Params:
         imgs (list[cv2.typing.MatLike]): images to display in BGR format.
+        head (int): only display the first `head` images; -1 displays them all.
+        alpha (bool): keep the alpha channel when converting from BGR(A).
     """
-    _, axs = plt.subplots(len(imgs),1, figsize=(10,3),sharex=True)
+    n_plots = len(imgs) if head == -1 else min(len(imgs), head)
+    # an upright section needs a tall figure rather than the wide strip a horizontal one wants
+    upright = bool(imgs) and orientation.is_vertical(imgs[0])
+    _, axs = plt.subplots(n_plots, 1, figsize=(4, 10) if upright else (10, 3), sharex=True)
 
-    if len(imgs) == 1:
-        print('1 image')
+    if n_plots == 1:
         axs = [axs]
 
-    for i, img in enumerate(imgs):
-        #img = img.copy()
-        #img[np.all(img == [0, 0, 0], axis=-1)] = [255, 0, 255]
+    for i, img in enumerate(imgs[:n_plots]):
         if alpha:
             img = cv2.cvtColor(img, cv2.COLOR_BGRA2RGBA)
         else:
             img = cv2.cvtColor(img, cv2.COLOR_BGRA2RGB)
         axs[i].imshow(img)
-        if i + 1 >= head and head != -1:
-            break
 
     plt.show()
     return None
 
-def show_histogram(*imgs: list[cv2.typing.MatLike], head:int =-1) -> None:
-    """ displays one or more images using matplotlib.
+def show_histogram(*imgs: cv2.typing.MatLike, head: int = -1) -> None:
+    """ displays the histogram of one or more images using matplotlib.
     Params:
-        imgs (list[cv2.typing.MatLike]): images to display in BGR format.
+        imgs (list[cv2.typing.MatLike]): images to plot histograms of.
+        head (int): only plot the first `head` images; -1 plots them all.
     """
-    _, axs = plt.subplots(min(len(imgs),head),1, figsize=(10,3),sharex=True)
+    n_plots = len(imgs) if head == -1 else min(len(imgs), head)
+    _, axs = plt.subplots(n_plots, 1, figsize=(10, 3), sharex=True)
 
-    if len(imgs) == 1:
+    if n_plots == 1:
         axs = [axs]
 
-    for i, img in enumerate(imgs):
-        #img = img.copy()
-        #img[np.all(img == [0, 0, 0], axis=-1)] = [255, 0, 255]
-        axs[i].hist(img.ravel(), bins=256, range=[0,256])
-        if i + 1 >= head and head != -1:
-            break
+    for i, img in enumerate(imgs[:n_plots]):
+        axs[i].hist(img.ravel(), bins=256, range=[0, 256])
 
     plt.show()
     return None
@@ -60,7 +61,10 @@ def colour_from_composite(composite_path: str):
     """ gets the colour from a composite section and makes a time series of the average colour across
     the core, with standard deviations. concatenate the images to make a time series
     Params:
-        composite (str): path to composite section directory
+        composite_path (str): path to composite section directory
+    Returns:
+        pd.DataFrame : one row per position along the core, holding the L*a*b* means and standard
+        deviations across the core at that position, and the fraction of pixels masked out there
     """
     Lstar = []
     sdL = []
@@ -72,17 +76,21 @@ def colour_from_composite(composite_path: str):
     for image in tqdm.tqdm(sorted(os.listdir(composite_path))):
         if image.endswith('.png'):
             img = file_utils.read_image(os.path.join(composite_path, image))[0]
-            alpha = img[:,:,3]
+            # a core that has not been segmented has no alpha, so every pixel counts as sediment
+            alpha = img[:, :, 3] if img.shape[2] == 4 else np.full(img.shape[:2], 255, np.uint8)
+            # average across the core, giving one reading per position along it, whichever way
+            # round the section is stored
+            across = orientation.across_axis(img)
             img = cv2.cvtColor(img, cv2.COLOR_BGR2LAB).astype(np.float32)
             img[alpha==0] = [np.nan, np.nan, np.nan]
-            mean_Lstar = list(np.nanmean(img[:, :, 0], axis=(1)))
-            mean_a = list(np.nanmean(img[:, :, 1], axis=(1)))
-            mean_b = list(np.nanmean(img[:, :, 2], axis=(1)))
-            sd_Lstar = list(np.nanstd(img[:, :, 0], axis=(1)))
-            sd_a = list(np.nanstd(img[:, :, 1], axis=(1)))
-            sd_b = list(np.nanstd(img[:, :, 2], axis=(1)))
-            nanmask = np.isnan(img[:,:,0])
-            ratio = np.sum(nanmask, axis=1) / img.shape[1]
+            mean_Lstar = list(np.nanmean(img[:, :, 0], axis=across))
+            mean_a = list(np.nanmean(img[:, :, 1], axis=across))
+            mean_b = list(np.nanmean(img[:, :, 2], axis=across))
+            sd_Lstar = list(np.nanstd(img[:, :, 0], axis=across))
+            sd_a = list(np.nanstd(img[:, :, 1], axis=across))
+            sd_b = list(np.nanstd(img[:, :, 2], axis=across))
+            nanmask = np.isnan(img[:, :, 0])
+            ratio = np.sum(nanmask, axis=across) / img.shape[across]
             nanratio += list(ratio)
             Lstar += mean_Lstar
             sdL += sd_Lstar
@@ -90,7 +98,6 @@ def colour_from_composite(composite_path: str):
             sdA += sd_a
             b += mean_b
             sdB += sd_b
-            print(sdL)
     data = {
         "Lstar": Lstar,
         "sdL": sdL,
@@ -100,10 +107,10 @@ def colour_from_composite(composite_path: str):
         "sdB": sdB,
         "nanratio": nanratio
     }
-    df = pd.DataFrame(data)
-    #df.to_csv('filtered.csv', index=False)
+    #pd.DataFrame(data).to_csv('filtered.csv', index=False)
+    return pd.DataFrame(data)
 
-def training_val_loss(epoch_loss:str, modelpath:str,epochs:int):
+def training_val_loss(epoch_loss: str, modelpath: str, epochs: int):
     """ plots the training and validation loss over time.
     Params:
         epoch_loss (str): path to the csv file containing the epoch loss
@@ -114,7 +121,7 @@ def training_val_loss(epoch_loss:str, modelpath:str,epochs:int):
     )
     test_data, train_data = torch.utils.data.random_split(full_dataset, [int(len(full_dataset)*0.4), len(full_dataset) - int(len(full_dataset)*0.4)])
     test_loader = torch.utils.data.DataLoader(test_data, batch_size=16, shuffle=True)
-    IOU = [] 
+    IOU = []
     CEL = []
     IOUSD = []
     df = pd.read_csv(epoch_loss)
@@ -125,9 +132,8 @@ def training_val_loss(epoch_loss:str, modelpath:str,epochs:int):
         IOU.append(iou[0])
         IOUSD.append(iou[2])
         print(iou[0], iou[2])
-        CEL.append(df['Loss'][int(i*0.6*4364/8):int((i+1)*0.6*4364/8)].mean()) 
+        CEL.append(df['Loss'][int(i*0.6*4364/8):int((i+1)*0.6*4364/8)].mean())
         print(CEL[-1])
-    
 
     with open('iou_values.txt', 'w') as f:
         for value,sd in zip(IOU,IOUSD):

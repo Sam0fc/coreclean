@@ -1,10 +1,11 @@
 """segmentation module uses existing model to segment out disturbance.
 """
 
-import torch
-import torch.nn as nn
 import cv2
 import matplotlib.pyplot as plt
+import torch
+import torch.nn as nn
+
 from . import seg_utils
 
 def to_device(x):
@@ -23,7 +24,8 @@ def load_model(model: nn.Module, path: str) -> nn.Module:
         model (nn.Module): model to load.
         path (str): path to the model file.
     """
-    return model.load_state_dict(torch.load(path), map_location=get_device())
+    model.load_state_dict(torch.load(path, map_location=get_device()))
+    return model
 
 def segment_image(model: nn.Module, image: cv2.typing.MatLike) -> cv2.typing.MatLike:
     """ segments out the disturbance in an image.
@@ -34,22 +36,10 @@ def segment_image(model: nn.Module, image: cv2.typing.MatLike) -> cv2.typing.Mat
     return model(image)
 
 
-def get_upsample_filter(size):
-    """Make a 2D bilinear kernel suitable for upsampling"""
-    factor = (size + 1) // 2
-    if size % 2 == 1:
-        center = factor - 1
-    else:
-        center = factor - 0.5
-    og = np.ogrid[:size, :size]
-    filter = (1 - abs(og[0] - center) / factor) * \
-             (1 - abs(og[1] - center) / factor)
-    return torch.from_numpy(filter).float()
-
 class DownConv2(nn.Module):
 
     def __init__(self, chin, chout, kernel_size):
-        super().__init__() 
+        super().__init__()
         self.seq = nn.Sequential(
                 nn.Conv2d(in_channels=chin, out_channels=chout, kernel_size=kernel_size, padding=kernel_size//2, bias=False),
                 nn.BatchNorm2d(chout),
@@ -58,14 +48,14 @@ class DownConv2(nn.Module):
                 nn.BatchNorm2d(chout),
                 nn.ReLU(),
         )
-        self.mp = nn.MaxPool2d(kernel_size=2, return_indices=True) 
+        self.mp = nn.MaxPool2d(kernel_size=2, return_indices=True)
 
     def forward(self, x):
         y = self.seq(x)
-        pool_shape = y.shape 
+        pool_shape = y.shape
         y, indices = self.mp(y)
         return y, indices, pool_shape
-    
+
 class DownConv3(nn.Module):
     def __init__(self, chin, chout, kernel_size):
         super().__init__()
@@ -84,10 +74,10 @@ class DownConv3(nn.Module):
 
     def forward(self, x):
         y = self.seq(x)
-        pool_shape = y.shape 
+        pool_shape = y.shape
         y, indices = self.mp(y)
         return y, indices, pool_shape
-    
+
 class UpConv2(nn.Module):
     def __init__(self, chin, chout, kernel_size):
         super().__init__()
@@ -105,7 +95,8 @@ class UpConv2(nn.Module):
         y = self.mup(x, indices, output_size=output_size)
         y = self.seq(y)
         return y
-        
+
+
 class UpConv3(nn.Module):
     def __init__(self, chin, chout, kernel_size):
         super().__init__()
@@ -126,7 +117,7 @@ class UpConv3(nn.Module):
         y = self.mup(x, indices, output_size=output_size)
         y = self.seq(y)
         return y
-    
+
 class SegNet(torch.nn.Module):
     def __init__(self, kernel_size):
         super().__init__()
@@ -150,10 +141,10 @@ class SegNet(torch.nn.Module):
         x, mp3_indices, shape3 = self.dc3(x)
         x, mp4_indices, shape4 = self.dc4(x)
 
-        x = self.uc4(x, mp4_indices, output_size = shape4)
-        x = self.uc3(x, mp3_indices, output_size = shape3)
-        x = self.uc2(x, mp2_indices, output_size = shape2)
-        x = self.uc1(x, mp1_indices, output_size = shape1)
+        x = self.uc4(x, mp4_indices, output_size=shape4)
+        x = self.uc3(x, mp3_indices, output_size=shape3)
+        x = self.uc2(x, mp2_indices, output_size=shape2)
+        x = self.uc1(x, mp1_indices, output_size=shape1)
 
         return x
 
@@ -166,7 +157,7 @@ def show_batch(inputs, targets, predictions=None):
             axes[2, i].imshow(predictions[i].cpu().numpy())
         else:
             axes[2, i].axis('off')
-    
+
     for ax in axes.ravel():
         ax.axis('off')
     fig.subplots_adjust(wspace=0, hspace=0, left=0, right=1)
@@ -184,7 +175,7 @@ def get_upsample_filter(size):
 
 class FCN8s(nn.Module):
     def __init__(self, n_class=2):
-        super(FCN8s, self).__init__()
+        super().__init__()
         self.n_class = n_class
 
         # VGG-like encoder
@@ -220,7 +211,7 @@ class FCN8s(nn.Module):
 
         # Fully connected layers (as conv layers)
         self.fc6 = nn.Sequential(
-            nn.Conv2d(512, 4096, kernel_size=7, padding=3),  # No padding!
+            nn.Conv2d(512, 4096, kernel_size=7, padding=3),
             nn.ReLU(inplace=True),
             nn.Dropout2d()
         )
@@ -313,9 +304,8 @@ class FCN8s(nn.Module):
         return h
 
 
-
 class DoubleConv(nn.Module):
-    def __init__(self, in_channels, out_channels,kernel_size=3):
+    def __init__(self, in_channels, out_channels, kernel_size=3):
         super().__init__()
 
         self.conv = nn.Sequential(
@@ -331,11 +321,11 @@ class DoubleConv(nn.Module):
         return self.conv(x)
 
 class Down(nn.Module):
-    def __init__(self,in_channels, out_channels, kernel_size=3):
+    def __init__(self, in_channels, out_channels, kernel_size=3):
         super().__init__()
         self.maxpool_conv = nn.Sequential(
-        nn.MaxPool2d(kernel_size=2),
-        DoubleConv(in_channels, out_channels,kernel_size=kernel_size)
+            nn.MaxPool2d(kernel_size=2),
+            DoubleConv(in_channels, out_channels, kernel_size=kernel_size)
         )
 
     def forward(self, x):
@@ -385,7 +375,7 @@ class UNet(nn.Module):
         self.up3 = Up(256, 128)
         self.up4 = Up(128, 64)
         self.oc = OutConv(64, out_channels)
-    
+
     def forward(self, x):
         x1 = self.inc(x)
         x2 = self.down1(x1)
@@ -400,6 +390,7 @@ class UNet(nn.Module):
         logits = self.oc(x)
 
         return logits
+
 
 if __name__ == "__main__":
     full_dataset = seg_utils.CustomImageDataset(
@@ -420,10 +411,3 @@ if __name__ == "__main__":
     m.load_state_dict(torch.load('./coreclean/Dataset/modles/segnet18.pth', map_location=get_device()))
     to_device(m.eval())
     print(seg_utils.calc_iou(m, test_loader))
-    
-    #with torch.no_grad():
-    #    predictions = m(test_batch)
-    #    predictions = torch.argmax(predictions, dim=1)
-    #    show_batch(test_batch.cpu(), test_targets.cpu(), predictions.cpu())
-    #    print(predictions.shape)
-#

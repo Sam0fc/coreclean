@@ -1,0 +1,24 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# working directories the pipeline creates beside the package
+/TO_PROCESS/
+/NO_BG/
+/PATCHES/
+/PATCHRESULT/
+/GREYRESULT/
+/GREYSTITCHED/
+/STITCHED/
+/Composite/
+/OUT/
+
+# training and evaluation output
+*.pth
+!testing/model.pth
+iou_scores.csv
+iou_values.txt
+epoch_loss.csv
+colour_map
